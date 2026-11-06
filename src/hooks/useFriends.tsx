@@ -3,10 +3,14 @@ import type { User } from 'firebase/auth'
 import { collection, deleteDoc, doc, getDoc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 
+/** Most friends a person can have. Requests you have sent count too, so you can never exceed it. */
+export const MAX_FRIENDS = 10
+
 export interface Person {
   uid: string
   name: string
   photo: string | null
+  email?: string
 }
 
 interface Friendship {
@@ -16,11 +20,14 @@ interface Friendship {
   status: 'pending' | 'accepted'
   names: Record<string, string>
   photos: Record<string, string | null>
+  emails: Record<string, string>
+  createdAt: Date | null
 }
 
 export interface Entry {
   friendship: Friendship
   person: Person
+  since: Date | null
 }
 
 interface FriendsContextValue {
@@ -31,6 +38,8 @@ interface FriendsContextValue {
   friends: Entry[]
   incoming: Entry[]
   outgoing: Entry[]
+  /** True when no more friends or requests can be added. */
+  full: boolean
   /** Exact-email lookup. Returns null when nobody (discoverable) has that email. */
   lookup: (email: string) => Promise<Person | null>
   sendRequest: (person: Person) => Promise<void>
@@ -73,6 +82,8 @@ export function FriendsProvider({ user, children }: { user: User; children: Reac
               status: data.status === 'accepted' ? 'accepted' : 'pending',
               names: (data.names ?? {}) as Record<string, string>,
               photos: (data.photos ?? {}) as Record<string, string | null>,
+              emails: (data.emails ?? {}) as Record<string, string>,
+              createdAt: typeof data.createdAt?.toDate === 'function' ? (data.createdAt.toDate() as Date) : null,
             }
           }),
         )
@@ -115,11 +126,15 @@ export function FriendsProvider({ user, children }: { user: User; children: Reac
     const snap = await getDoc(doc(db, 'emailIndex', key))
     if (!snap.exists()) return null
     const d = snap.data()
-    return { uid: d.uid as string, name: (d.name as string) || key.split('@')[0], photo: (d.photo as string | null) ?? null }
+    return { uid: d.uid as string, name: (d.name as string) || key.split('@')[0], photo: (d.photo as string | null) ?? null, email: key }
   }, [])
+
+  const slotsUsed = friendships.filter((f) => f.status === 'accepted' || f.requester === uid).length
+  const full = slotsUsed >= MAX_FRIENDS
 
   const sendRequest = useCallback(
     async (person: Person) => {
+      if (full) throw new Error('limit')
       const members = [uid, person.uid].sort()
       await setDoc(doc(db, 'friendships', pairId(uid, person.uid)), {
         members,
@@ -127,15 +142,20 @@ export function FriendsProvider({ user, children }: { user: User; children: Reac
         status: 'pending',
         names: { [uid]: myName, [person.uid]: person.name },
         photos: { [uid]: myPhoto, [person.uid]: person.photo },
+        emails: { ...(email ? { [uid]: email } : {}), ...(person.email ? { [person.uid]: person.email } : {}) },
         createdAt: serverTimestamp(),
       })
     },
-    [uid, myName, myPhoto],
+    [uid, myName, myPhoto, email, full],
   )
 
-  const accept = useCallback(async (e: Entry) => {
-    await updateDoc(doc(db, 'friendships', e.friendship.id), { status: 'accepted' })
-  }, [])
+  const accept = useCallback(
+    async (e: Entry) => {
+      if (full) throw new Error('limit')
+      await updateDoc(doc(db, 'friendships', e.friendship.id), { status: 'accepted' })
+    },
+    [full],
+  )
 
   const remove = useCallback(async (e: Entry) => {
     await deleteDoc(doc(db, 'friendships', e.friendship.id))
@@ -144,7 +164,11 @@ export function FriendsProvider({ user, children }: { user: User; children: Reac
   const value = useMemo<FriendsContextValue>(() => {
     const entries: Entry[] = friendships.map((f) => {
       const other = f.members.find((m) => m !== uid) ?? ''
-      return { friendship: f, person: { uid: other, name: f.names[other] ?? 'Friend', photo: f.photos[other] ?? null } }
+      return {
+        friendship: f,
+        since: f.createdAt,
+        person: { uid: other, name: f.names[other] ?? 'Friend', photo: f.photos[other] ?? null, email: f.emails[other] },
+      }
     })
     const byName = (a: Entry, b: Entry) => a.person.name.localeCompare(b.person.name)
     return {
@@ -155,12 +179,13 @@ export function FriendsProvider({ user, children }: { user: User; children: Reac
       friends: entries.filter((e) => e.friendship.status === 'accepted').sort(byName),
       incoming: entries.filter((e) => e.friendship.status === 'pending' && e.friendship.requester !== uid),
       outgoing: entries.filter((e) => e.friendship.status === 'pending' && e.friendship.requester === uid),
+      full,
       lookup,
       sendRequest,
       accept,
       remove,
     }
-  }, [friendships, uid, ready, error, discoverable, setDiscoverable, lookup, sendRequest, accept, remove])
+  }, [friendships, uid, ready, error, discoverable, setDiscoverable, full, lookup, sendRequest, accept, remove])
 
   return <FriendsContext.Provider value={value}>{children}</FriendsContext.Provider>
 }

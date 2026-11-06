@@ -8,7 +8,7 @@ Habits can be edited, reordered (drag the handle) and deleted.
 
 **Daily routine:** habits repeat automatically every day, so there is nothing to add each morning. Each habit can repeat every day, weekdays, weekends or any custom days. *Restore default habits* on the Habits tab brings back any starter habit you removed.
 
-**Friends:** find someone by exact email, send a request, and once they accept you can see their daily productive days (score only: week bars, 12-week heatmap, streaks). Habit names and details are never shared. People can switch off discovery. Shared scores live in `scores/{uid}`; see the rules in `firestore.rules`.
+**Friends:** find someone by exact email, send a request, and once they accept you can see their daily productive days (score only: week bars, 12-week heatmap, streaks). Habit names and details are never shared. You can have up to 10 friends; requests you have sent count towards the limit (`MAX_FRIENDS` in `src/hooks/useFriends.tsx`). A friend's profile shows their name, email, friends-since date and activity. People can switch off discovery. Shared scores live in `scores/{uid}`; see the rules in `firestore.rules`.
 
 **Templates:** open *Browse templates* on the Today or Habits tab to add ready-made habits one at a time or a whole pack: pregnancy planning (her / him / together), morning routine, fitness, sleep, calm mind, learning, deep work, money and self care. Packs live in `src/lib/templates.ts`.
 

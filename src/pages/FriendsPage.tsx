@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { Check, ChevronRight, Search, X } from 'lucide-react'
 import type { User } from 'firebase/auth'
-import { useFriends, type Entry, type Person } from '../hooks/useFriends'
+import { MAX_FRIENDS, useFriends, type Entry, type Person } from '../hooks/useFriends'
 import { PersonAvatar } from '../components/Avatar'
 import { FriendSheet } from '../components/FriendSheet'
 
@@ -14,21 +14,31 @@ type Result =
   | { kind: 'error'; message: string }
   | { kind: 'found'; person: Person }
 
+const LIMIT_MESSAGE = `You've reached the limit of ${MAX_FRIENDS} friends. Remove a friend or cancel a request to add someone new.`
+
 export function FriendsPage({ user, today }: { user: User; today: string }) {
   const f = useFriends()
   const [email, setEmail] = useState('')
   const [result, setResult] = useState<Result>({ kind: 'idle' })
+  const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [selected, setSelected] = useState<Entry | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
 
   const all = [...f.friends, ...f.incoming, ...f.outgoing]
   const relation = (uid: string) => all.find((e) => e.person.uid === uid)
+  const used = f.friends.length + f.outgoing.length
+
+  const openProfile = (e: Entry) => {
+    setSelected(e)
+    setSheetOpen(true)
+  }
 
   const search = async (e: React.FormEvent) => {
     e.preventDefault()
     const value = email.trim().toLowerCase()
     if (!value) return
+    setNotice(null)
     if (value === user.email?.toLowerCase()) return setResult({ kind: 'self' })
     setResult({ kind: 'loading' })
     try {
@@ -41,10 +51,11 @@ export function FriendsPage({ user, today }: { user: User; today: string }) {
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true)
+    setNotice(null)
     try {
       await fn()
-    } catch {
-      setResult({ kind: 'error', message: 'That did not work. Please try again.' })
+    } catch (err) {
+      setNotice(err instanceof Error && err.message === 'limit' ? LIMIT_MESSAGE : 'That did not work. Please try again.')
     } finally {
       setBusy(false)
     }
@@ -52,6 +63,7 @@ export function FriendsPage({ user, today }: { user: User; today: string }) {
 
   const found = result.kind === 'found' ? result.person : null
   const rel = found ? relation(found.uid) : undefined
+  const incomingFromFound = rel && rel.friendship.status === 'pending' && rel.friendship.requester !== user.uid
 
   return (
     <div className="page">
@@ -60,9 +72,17 @@ export function FriendsPage({ user, today }: { user: User; today: string }) {
           <p className="eyebrow">Stay motivated together</p>
           <h1 className="display">Friends</h1>
         </div>
+        <span className="count-pill" aria-label={`${used} of ${MAX_FRIENDS} friend slots used`}>
+          {used}/{MAX_FRIENDS}
+        </span>
       </header>
 
       {f.error && <p className="error">{f.error}</p>}
+      {notice && (
+        <p className="error" role="alert">
+          {notice}
+        </p>
+      )}
 
       <section className="panel">
         <h3>Find a friend by email</h3>
@@ -99,21 +119,28 @@ export function FriendsPage({ user, today }: { user: User; today: string }) {
               <strong>{found.name}</strong>
               <small>
                 {rel?.friendship.status === 'accepted'
-                  ? 'Already friends'
+                  ? 'Your friend'
                   : rel
-                    ? rel.friendship.requester === user.uid
-                      ? 'Request sent'
-                      : 'Wants to be your friend'
-                    : 'On SelfProductive'}
+                    ? incomingFromFound
+                      ? 'Wants to be your friend'
+                      : 'Request sent'
+                    : f.full
+                      ? `Friend limit reached (${MAX_FRIENDS})`
+                      : 'On SelfProductive'}
               </small>
             </span>
+            {rel?.friendship.status === 'accepted' && (
+              <button className="btn primary mini" onClick={() => openProfile(rel)}>
+                View
+              </button>
+            )}
             {!rel && (
-              <button className="btn primary mini" disabled={busy} onClick={() => act(() => f.sendRequest(found))}>
+              <button className="btn primary mini" disabled={busy || f.full} onClick={() => act(() => f.sendRequest(found))}>
                 Add
               </button>
             )}
-            {rel?.friendship.status === 'pending' && rel.friendship.requester !== user.uid && (
-              <button className="btn primary mini" disabled={busy} onClick={() => act(() => f.accept(rel))}>
+            {incomingFromFound && (
+              <button className="btn primary mini" disabled={busy || f.full} onClick={() => act(() => f.accept(rel))}>
                 Accept
               </button>
             )}
@@ -130,12 +157,12 @@ export function FriendsPage({ user, today }: { user: User; today: string }) {
                 <PersonAvatar name={e.person.name} photo={e.person.photo} size={44} />
                 <span className="habit-text">
                   <strong>{e.person.name}</strong>
-                  <small>Wants to be your friend</small>
+                  <small>{f.full ? `Friend limit reached (${MAX_FRIENDS})` : 'Wants to be your friend'}</small>
                 </span>
                 <button className="add-pill" aria-label={`Decline ${e.person.name}`} disabled={busy} onClick={() => act(() => f.remove(e))}>
                   <X size={16} />
                 </button>
-                <button className="add-pill added" aria-label={`Accept ${e.person.name}`} disabled={busy} onClick={() => act(() => f.accept(e))}>
+                <button className="add-pill accept" aria-label={`Accept ${e.person.name}`} disabled={busy || f.full} onClick={() => act(() => f.accept(e))}>
                   <Check size={16} />
                 </button>
               </div>
@@ -144,30 +171,26 @@ export function FriendsPage({ user, today }: { user: User; today: string }) {
         </>
       )}
 
-      <h3 className="section-title">Your friends</h3>
+      <h3 className="section-title">
+        Your friends · {f.friends.length}/{MAX_FRIENDS}
+      </h3>
       {f.friends.length === 0 ? (
         <p className="hint">{f.ready ? 'No friends yet. Search by email above to add one.' : ' '}</p>
       ) : (
         <div className="group">
           {f.friends.map((e) => (
-            <button
-              key={e.friendship.id}
-              className="person-row tap"
-              onClick={() => {
-                setSelected(e)
-                setSheetOpen(true)
-              }}
-            >
+            <button key={e.friendship.id} className="person-row tap" onClick={() => openProfile(e)}>
               <PersonAvatar name={e.person.name} photo={e.person.photo} size={44} />
               <span className="habit-text">
                 <strong>{e.person.name}</strong>
-                <small>View productive days</small>
+                <small>View profile and activity</small>
               </span>
               <ChevronRight size={18} className="chev" />
             </button>
           ))}
         </div>
       )}
+      {f.full && <p className="hint">You've used all {MAX_FRIENDS} slots (friends plus requests you've sent).</p>}
 
       {f.outgoing.length > 0 && (
         <>
@@ -205,12 +228,12 @@ export function FriendsPage({ user, today }: { user: User; today: string }) {
             <span />
           </button>
         </div>
-        <p className="hint">Friends only ever see your daily score. Never your habit names, goals or notes.</p>
+        <p className="hint">Friends only ever see your name, photo, email and daily scores. Never your habit names, goals or notes.</p>
       </section>
 
       <FriendSheet
         open={sheetOpen}
-        friend={selected?.person ?? null}
+        entry={selected}
         today={today}
         onClose={() => setSheetOpen(false)}
         onRemove={() => {

@@ -1462,3 +1462,45 @@ button.habit:active {
   color: var(--danger);
   font-size: 12.5px;
 }
+
+/* ---------- friend limit + profile ---------- */
+.count-pill {
+  flex-shrink: 0;
+  margin-top: 4px;
+  padding: 6px 12px;
+  border-radius: 99px;
+  border: 1px solid var(--hairline-2);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.profile-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.profile-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.profile-text h4 {
+  margin: 0 0 2px;
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: 28px;
+  line-height: 1.1;
+}
+.profile-text span {
+  color: var(--muted);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.add-pill.accept {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
